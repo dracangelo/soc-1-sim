@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SOC Tier 1 Operations Console (Advanced)</title>
+    <style>
+        :root {
+            --bg-dark: #0d1117;
+            --bg-panel: #161b22;
+            --bg-input: #0d1117;
+            --border-color: #30363d;
+            --text-primary: #c9d1d9;
+            --text-dim: #8b949e;
+            --accent-blue: #58a6ff;
+            --accent-green: #2ea043;
+            --accent-red: #f85149;
+            --accent-orange: #d29922;
+            --accent-purple: #a371f7;
+            --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text-primary);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            font-size: 14px;
+        }
+
+        /* --- HUD / Stats --- */
+        .hud-bar {
+            height: 40px;
+            background: #010409;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            padding: 0 20px;
+            justify-content: space-between;
+        }
+
+        .stats-group { display: flex; gap: 20px; }
+        .stat-item { display: flex; flex-direction: column; line-height: 1.1; }
+        .stat-label { font-size: 10px; color: var(--text-dim); text-transform: uppercase; }
+        .stat-value { font-weight: 700; font-family: var(--font-mono); }
+        .stat-value.score { color: var(--accent-blue); }
+        .stat-value.mttr { color: var(--accent-orange); }
+        .stat-value.backlog { color: var(--accent-red); }
+
+        /* Red Alert Overlay */
+        #pressure-overlay {
+            position: fixed; top:0; left:0; width:100%; height:100%;
+            border: 10px solid var(--accent-red);
+            pointer-events: none;
+            opacity: 0;
+            z-index: 999;
+            box-shadow: inset 0 0 50px var(--accent-red);
+            transition: opacity 0.5s;
+        }
+        .critical-mode #pressure-overlay { opacity: 0.6; animation: pulse-border 1s infinite; }
+
+        @keyframes pulse-border {
+            0% { border-color: var(--accent-red); }
+            50% { border-color: #800000; }
+            100% { border-color: var(--accent-red); }
+        }
+
+        /* --- Utility --- */
+        .badge {
+            padding: 2px 6px;
+            border-radius: 12px;
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .badge.red { background: rgba(248,81,73,0.15); color: var(--accent-red); border: 1px solid var(--accent-red); }
+        .badge.orange { background: rgba(210,153,34,0.15); color: var(--accent-orange); border: 1px solid var(--accent-orange); }
+        .badge.green { background: rgba(46,160,67,0.15); color: var(--accent-green); border: 1px solid var(--accent-green); }
+        .badge.grey { background: #30363d; color: var(--text-dim); }
+        .badge.purple { background: rgba(163,113,247,0.15); color: var(--accent-purple); border: 1px solid var(--accent-purple); }
+
+        /* --- Header --- */
+        header {
+            height: 40px;
+            background-color: var(--bg-panel);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+        }
+        .brand { font-weight: 700; color: var(--accent-blue); letter-spacing: 0.5px; }
+        .sys-stats { display: flex; gap: 15px; font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+
+        /* --- Layout --- */
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 420px 1fr 380px;
+            gap: 1px;
+            background-color: var(--border-color);
+            overflow: hidden;
+        }
+
+        .panel {
+            background-color: var(--bg-dark);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .panel-head {
+            background-color: var(--bg-panel);
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border-color);
+            font-weight: 600;
+            font-size: 12px;
+            text-transform: uppercase;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* --- SIEM Feed & Filtering (Left) --- */
+        .filter-bar {
+            padding: 10px;
+            background: var(--bg-panel);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .bulk-actions { display: flex; gap: 10px; align-items: center; }
+        
+        .kql-input {
+            background: var(--bg-input);
+            border: 1px solid var(--border-color);
+            color: var(--text-primary);
+            padding: 6px;
+            font-family: var(--font-mono);
+            width: 100%;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        
+        .btn-bulk {
+            background: var(--bg-input);
+            border: 1px solid var(--accent-red);
+            color: var(--accent-red);
+            padding: 4px 8px;
+            font-size: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .btn-bulk:hover { background: rgba(248,81,73,0.1); }
+
+        .filter-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .tuning-slider { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-dim); }
+        input[type=range] { accent-color: var(--accent-blue); }
+
+        .log-feed { flex: 1; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
+
+        .log-row {
+            padding: 6px 10px;
+            border-bottom: 1px solid #21262d;
+            cursor: pointer;
+            display: grid;
+            grid-template-columns: 20px 60px 30px 1fr;
+            gap: 10px;
+            align-items: center;
+            color: var(--text-dim);
+        }
+
+        .log-row:hover { background-color: #1c2128; color: var(--text-primary); }
+        .log-row.selected { background-color: #1f242c; border-left: 2px solid var(--accent-blue); }
+        .log-row.severity-critical { color: var(--accent-red); font-weight: bold; }
+        .log-row.is-noise { opacity: 0.5; font-style: italic; }
+        .log-row.high-value-asset { background-color: rgba(163,113,247,0.05); }
+
+        /* --- Analysis Center (Middle) --- */
+        .analysis-area { padding: 15px; overflow-y: auto; }
+
+        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+        .info-box { background: var(--bg-panel); border: 1px solid var(--border-color); padding: 10px; border-radius: 4px; }
+        .info-label { font-size: 10px; color: var(--text-dim); text-transform: uppercase; margin-bottom: 4px; }
+        .info-value { font-family: var(--font-mono); font-size: 13px; }
+        .mitre-tag { color: var(--accent-purple); font-weight: bold; font-size: 11px; margin-top: 2px;}
+        .asset-tag { color: var(--accent-orange); font-weight: bold; font-size: 11px; margin-top: 2px;}
+
+        .code-block {
+            background: var(--bg-input);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 10px;
+            font-family: var(--font-mono);
+            font-size: 11px;
+            color: #a5d6ff;
+            margin-bottom: 15px;
+            white-space: pre-wrap;
+            max-height: 120px;
+            overflow-y: auto;
+        }
+
+        .action-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 10px;
+            margin-top: 15px;
+        }
+
+        /* --- Right Panel --- */
+        .misp-table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 15px; }
+        .misp-table th { text-align: left; color: var(--text-dim); padding: 4px; border-bottom: 1px solid var(--border-color); }
+        .misp-table td { padding: 6px 4px; border-bottom: 1px solid #21262d; }
+        .confidence-high { color: var(--accent-red); }
+        
+        .form-group { margin-bottom: 10px; }
+        .form-group label { display: block; font-size: 11px; color: var(--text-dim); margin-bottom: 4px; }
+        .form-select, .form-input { width: 100%; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-primary); padding: 6px; border-radius: 4px; font-size: 12px; }
+
+        .btn-action { width: 100%; padding: 8px; background: var(--accent-blue); color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; margin-top: 5px; }
+        .btn-action:hover { opacity: 0.9; }
+        .btn-action:disabled { background: var(--border-color); color: var(--text-dim); cursor: not-allowed; }
+        .btn-action.secondary { background: var(--bg-panel-light); border: 1px solid var(--border-color); color: var(--text-primary); }
+        .btn-action.block { background: var(--accent-red); }
+        .btn-action.escalate { background: var(--accent-orange); }
+
+        /* --- Toast --- */
+        .toast-container { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 100; }
+        .toast { background: var(--bg-panel); border: 1px solid var(--border-color); border-left: 3px solid var(--accent-green); padding: 10px 15px; border-radius: 4px; box-shadow: 0 4px 10px rgba(0,0,0,0.5); font-size: 12px; animation: slideIn 0.3s ease; }
+        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+<div id="pressure-overlay"></div>
+
+<!-- HUD -->
+<div class="hud-bar">
+    <div class="brand">SOC OPS</div>
+    <div class="stats-group">
+        <div class="stat-item">
+            <span class="stat-label">Accuracy Score</span>
+            <span class="stat-value score" id="score-display">100%</span>
+        </div>
+        <div class="stat-item">
+            <span class="stat-label">MTTR (Current)</span>
+            <span class="stat-value mttr" id="mttr-display">00:00</span>
+        </div>
+        <div class="stat-item">
+            <span class="stat-label">Critical Backlog</span>
+            <span class="stat-value backlog" id="backlog-display">0</span>
+        </div>
+    </div>
+</div>
+
+<header>
+    <div class="brand">TIER 1 // CONSOLE</div>
+    <div class="sys-stats">
+        <span>Wazuh: Connected</span>
+        <span>TheHive: Connected</span>
+        <span>MISP: Synced</span>
+    </div>
+</header>
+
+<main>
+    <!-- LEFT PANEL: FEED -->
+    <section class="panel">
+        <div class="panel-head">
+            <span>Live Event Stream</span>
+            <input type="checkbox" id="select-all" onchange="toggleSelectAll()">
+        </div>
+        
+        <div class="filter-bar">
+            <input type="text" id="kql-filter" class="kql-input" placeholder="Filter: rule, ip, message..." onkeyup="applyFilters()">
+            
+            <div class="filter-controls">
+                <div class="tuning-slider">
+                    <span>Noise Floor</span>
+                    <input type="range" id="noise-slider" min="0" max="10" value="3" oninput="applyFilters()">
+                    <span id="noise-val">Level 3+</span>
+                </div>
+                <div class="bulk-actions">
+                    <button class="btn-bulk" onclick="bulkDismiss()">Bulk Dismiss</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="log-feed" id="log-feed">
+            <div style="padding:20px; text-align:center; color:var(--text-dim);">Waiting for stream...</div>
+        </div>
+    </section>
+
+    <!-- MIDDLE PANEL: ANALYSIS -->
+    <section class="panel">
+        <div class="panel-head">
+            <span>Event Investigation</span>
+            <div id="event-id-badge" class="badge grey">No Selection</div>
+        </div>
+
+        <div id="investigation-view" style="display:none;" class="analysis-area">
+            <!-- Asset & MITRE Context -->
+            <div class="info-grid">
+                <div class="info-box">
+                    <div class="info-label">Target Asset</div>
+                    <div class="info-value" id="inv-asset">--</div>
+                    <div id="inv-asset-val" class="asset-tag"></div>
+                </div>
+                <div class="info-box">
+                    <div class="info-label">MITRE Tactic</div>
+                    <div class="mitre-tag" id="inv-mitre">--</div>
+                    <div style="font-size:10px; color:var(--text-dim); margin-top:2px;" id="inv-mitre-id"></div>
+                </div>
+            </div>
+
+            <!-- Standard Info -->
+            <div class="info-grid">
+                <div class="info-box">
+                    <div class="info-label">Source IP</div>
+                    <div class="info-value" id="inv-ip">--</div>
+                    <div class="info-label">Locality</div>
+                    <div class="info-value" id="inv-loc">--</div>
+                </div>
+                <div class="info-box">
+                    <div class="info-label">Rule / ID</div>
+                    <div class="info-value" id="inv-rule">--</div>
+                    <div class="info-label">Severity</div>
+                    <div class="info-value" id="inv-sev">--</div>
+                </div>
+            </div>
+
+            <!-- Automation / Scripts -->
+            <div style="margin-bottom: 20px;">
+                <div class="info-label">Automated Triage Script</div>
+                <div class="code-block" id="script-output"># Ready to execute...</div>
+                <button class="btn-action secondary" id="btn-run-script" onclick="runTriageScript()">Run Triage Script</button>
+            </div>
+
+            <!-- Actions -->
+            <div class="action-grid">
+                <button class="btn-action escalate" onclick="escalateCase()">⚠️ Escalate</button>
+                <button class="btn-action block" id="btn-block" onclick="blockIP()" disabled>🛡️ Block IP</button>
+                <button class="btn-action secondary" onclick="closeEvent()">✓ Close FP</button>
+            </div>
+        </div>
+
+        <div id="empty-state" class="analysis-area" style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-dim);">
+            <p>Select an event to analyze.</p>
+        </div>
+    </section>
+
+    <!-- RIGHT PANEL: INTEL & CASE -->
+    <section class="panel">
+        
+        <!-- MISP Section -->
+        <div style="border-bottom: 1px solid var(--border-color);">
+            <div class="panel-head">Threat Intel (MISP)</div>
+            <div style="padding: 10px;">
+                <div id="misp-empty" style="color:var(--text-dim); font-size:11px; font-style:italic;">Select an IP.</div>
+                <div id="misp-content" style="display:none;">
+                    <table class="misp-table">
+                        <tr><th>Event</th><th>Conf.</th></tr>
+                        <tr><td colspan="2" style="text-align:center;">Querying...</td></tr>
+                    </table>
+                    <button class="btn-action secondary" style="margin-top:5px; font-size:10px;" onclick="queryMISP()">Refresh</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TheHive Section -->
+        <div class="panel-head" style="border-top: 1px solid var(--border-color);">Case Management</div>
+        <div style="padding: 10px; flex:1;">
+            <div id="case-form" style="opacity: 0.5; pointer-events: none;">
+                <div class="form-group">
+                    <label>Case Title</label>
+                    <input type="text" id="case-title" class="form-input">
+                </div>
+                <div class="form-group">
+                    <label>Severity</label>
+                    <select id="case-severity" class="form-select">
+                        <option value="Low">Low</option>
+                        <option value="Medium">Medium</option>
+                        <option value="High">High</option>
+                        <option value="Critical">Critical</option>
+                    </select>
+                </div>
+                <button class="btn-action" id="btn-create-case" onclick="createTheHiveCase()">Create Case</button>
+            </div>
+            <div id="case-success" style="display:none; text-align:center; color:var(--accent-green); padding-top:20px;">
+                <div style="font-size:24px;">✔</div>
+                <div>Case Created</div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<div class="toast-container" id="toast-container"></div>
+
+<script>
+    // --- Global State ---
+    const gameState = {
+        score: 100,
+        mttrStartTime: null,
+        mttrInterval: null,
+        backlog: 0,
+        logs: [],
+        currentEvent: null,
+        scriptRun: false // Triage script status for current event
+    };
+
+    // --- Data Dictionaries ---
+    const assets = [
+        { name: "LAPTOP-USER-05", val: "LOW", type: "User Device" },
+        { name: "PRINTER-HR-01", val: "LOW", type: "Peripheral" },
+        { name: "SVR-WEB-01", val: "MEDIUM", type: "Web Server" },
+        { name: "DB-FINANCE-PRIMARY", val: "CRITICAL", type: "Database" },
+        { name: "DC-CORP-01", val: "CRITICAL", type: "Domain Controller" },
+        { name: "FIREWALL-EDGE", val: "CRITICAL", type: "Network" }
+    ];
+
+    const mitreMap = {
+        "web": { tactic: "Initial Access", id: "T1190" },
+        "malware": { tactic: "Execution", id: "T1059" },
+        "net": { tactic: "Command & Control", id: "T1071" },
+        "auth": { tactic: "Credential Access", id: "T1003" }
+    };
+
+    const noiseEvents = [
+        { msg: "sshd: Failed password for root", level: 3, rule: "5710", type: "auth" },
+        { msg: "nginx: 404 Not Found /admin", level: 4, rule: "31101", type: "web" },
+        { msg: "cronjob[backup_daily]: started", level: 0, rule: "550", type: "sys" }
+    ];
+
+    const threatEvents = [
+        { msg: "Mitre T1003: LSASS dump attempt", level: 12, rule: "100300", type: "malware" },
+        { msg: "SQLi in param 'id'", level: 10, rule: "100050", type: "web" },
+        { msg: "C2 Beacon to 45.33.22.11", level: 13, rule: "31201", type: "net" },
+        { msg: "Suspicious PowerShell", level: 11, rule: "100090", type: "malware" },
+        { msg: "Brute Force: 50 fails", level: 10, rule: "5710", type: "auth" }
+    ];
+
+    // --- Core Logic ---
+
+    function init() {
+        for(let i=0; i<15; i++) addEvent(true);
+        startStream();
+        updateScoreUI();
+    }
+
+    function startStream() {
+        setInterval(() => {
+            const isThreat = Math.random() > 0.8;
+            const tpl = isThreat 
+                ? threatEvents[Math.floor(Math.random() * threatEvents.length)]
+                : noiseEvents[Math.floor(Math.random() * noiseEvents.length)];
+            addEvent(false, tpl, isThreat);
+        }, 1500);
+    }
+
+    function addEvent(isInit, tplOverride, isThreatOverride) {
+        const isThreat = isThreatOverride !== undefined ? isThreatOverride : (Math.random() > 0.8);
+        const tpl = tplOverride || (isThreat 
+            ? threatEvents[Math.floor(Math.random() * threatEvents.length)]
+            : noiseEvents[Math.floor(Math.random() * noiseEvents.length)]);
+
+        // Asset Assignment
+        const asset = assets[Math.floor(Math.random() * assets.length)];
+        // Adjust Level based on Asset Value (Crown Jewels Logic)
+        let finalLevel = tpl.level;
+        if(asset.val === "CRITICAL" && isThreat) finalLevel += 2; // Bump severity
+        if(asset.val === "LOW" && !isThreat) finalLevel = Math.max(0, finalLevel - 2);
+
+        const id = Date.now() + Math.floor(Math.random()*1000);
+        const time = new Date().toISOString().split('T')[1].split('.')[0];
+        
+        // IP Generation
+        let ip;
+        if(tpl.type === 'net' && isThreat) ip = `45.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}`; // External
+        else ip = asset.val === "CRITICAL" ? "192.168.0.5" : `192.168.1.${Math.floor(Math.random()*255)}`; // Internal
+
+        const evt = {
+            id: id,
+            time: time,
+            level: finalLevel,
+            rule: tpl.rule,
+            msg: tpl.msg,
+            type: tpl.type,
+            ip: ip,
+            asset: asset.name,
+            assetVal: asset.val,
+            isThreat: isThreat,
+            mitre: mitreMap[tpl.type] || {tactic: "Unknown", id: "T0000"},
+            status: 'open'
+        };
+
+        gameState.logs.unshift(evt);
+        renderEvent(evt);
+        checkBacklog();
+        if(finalLevel > 8 && !gameState.mttrStartTime) startMTTR();
+    }
+
+    function renderEvent(evt) {
+        const feed = document.getElementById('log-feed');
+        if(feed.children.length > 50) feed.lastChild.remove();
+
+        const row = document.createElement('div');
+        row.className = `log-row severity-${evt.level > 8 ? 'critical' : 'normal'}`;
+        if(!evt.isThreat) row.classList.add('is-noise');
+        if(evt.assetVal === "CRITICAL") row.classList.add('high-value-asset');
+        row.id = `evt-${evt.id}`;
+        
+        row.onclick = (e) => {
+            if(e.target.type !== 'checkbox') selectEvent(evt);
+        };
+
+        row.innerHTML = `
+            <input type="checkbox" class="row-check" value="${evt.id}">
+            <div style="color:var(--accent-blue)">${evt.time}</div>
+            <div class="badge ${evt.level > 8 ? 'red' : (evt.level > 3 ? 'orange' : 'grey')}">Lvl ${evt.level}</div>
+            <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                <span style="color:var(--text-dim)">[${evt.asset}]</span> ${evt.msg}
+            </div>
+        `;
+        feed.insertBefore(row, feed.firstChild);
+        applyFilters();
+    }
+
+    // --- Stats & Pressure ---
+
+    function checkBacklog() {
+        const crit = gameState.logs.filter(l => l.level > 8 && l.status === 'open').length;
+        gameState.backlog = crit;
+        document.getElementById('backlog-display').innerText = crit;
+        
+        const body = document.body;
+        if(crit > 4) body.classList.add('critical-mode');
+        else body.classList.remove('critical-mode');
+    }
+
+    function startMTTR() {
+        gameState.mttrStartTime = Date.now();
+        gameState.mttrInterval = setInterval(() => {
+            const diff = Math.floor((Date.now() - gameState.mttrStartTime) / 1000);
+            const m = Math.floor(diff / 60).toString().padStart(2, '0');
+            const s = (diff % 60).toString().padStart(2, '0');
+            document.getElementById('mttr-display').innerText = `${m}:${s}`;
+        }, 1000);
+    }
+
+    function stopMTTR() {
+        if(gameState.mttrInterval) {
+            clearInterval(gameState.mttrInterval);
+            gameState.mttrStartTime = null;
+            document.getElementById('mttr-display').innerText = "00:00";
+        }
+    }
+
+    function updateScore(delta) {
+        gameState.score = Math.min(100, Math.max(0, gameState.score + delta));
+        updateScoreUI();
+    }
+
+    function updateScoreUI() {
+        const el = document.getElementById('score-display');
+        el.innerText = `${gameState.score}%`;
+        if(gameState.score < 60) el.style.color = 'var(--accent-red)';
+        else el.style.color = 'var(--accent-blue)';
+    }
+
+    // --- Interaction ---
+
+    function selectEvent(evt) {
+        gameState.currentEvent = evt;
+        gameState.scriptRun = false; // Reset script status for new event
+        
+        document.querySelectorAll('.log-row').forEach(r => r.classList.remove('selected'));
+        document.getElementById(`evt-${evt.id}`).classList.add('selected');
+
+        document.getElementById('empty-state').style.display = 'none';
+        document.getElementById('investigation-view').style.display = 'block';
+
+        // Fill Middle Panel
+        document.getElementById('inv-asset').innerText = evt.asset;
+        const assetTag = document.getElementById('inv-asset-val');
+        assetTag.innerText = evt.assetVal;
+        assetTag.style.color = evt.assetVal === "CRITICAL" ? "var(--accent-red)" : "var(--text-dim)";
+
+        const mitre = evt.mitre;
+        document.getElementById('inv-mitre').innerText = mitre.tactic;
+        document.getElementById('inv-mitre-id').innerText = mitre.id;
+
+        document.getElementById('inv-ip').innerText = evt.ip;
+        document.getElementById('inv-loc').innerText = evt.ip.startsWith("192") ? "Internal" : "External";
+        document.getElementById('inv-rule').innerText = evt.rule;
+        document.getElementById('inv-sev').innerText = evt.level;
+        document.getElementById('script-output').innerText = "# Ready to execute...";
+
+        // Right Panel Reset
+        document.getElementById('case-form').style.opacity = '1';
+        document.getElementById('case-form').style.pointerEvents = 'auto';
+        document.getElementById('case-title').value = `Suspicious: ${evt.mitre.tactic}`;
+        document.getElementById('case-severity').value = evt.level > 10 ? 'Critical' : (evt.level > 7 ? 'High' : 'Medium');
+
+        updateBlockButton();
+    }
+
+    function runTriageScript() {
+        const out = document.getElementById('script-output');
+        out.innerHTML = `> python parse_enrich.py --evt ${gameState.currentEvent.id}<br>`;
+        
+        setTimeout(() => { out.innerHTML += `> IP: ${gameState.currentEvent.ip}<br>`; }, 200);
+        setTimeout(() => { 
+            out.innerHTML += `> Verdict: ${gameState.currentEvent.isThreat ? 'THREAT DETECTED' : 'NO THREAT'}<br>`;
+            gameState.scriptRun = true;
+            updateBlockButton();
+            showToast('Triage Complete', 'success');
+        }, 600);
+    }
+
+    function updateBlockButton() {
+        const btn = document.getElementById('btn-block');
+        const evt = gameState.currentEvent;
+        const isExternal = !evt.ip.startsWith("192");
+        
+        // Conditions: Critical Sev, External IP, Script Run
+        if(evt.level >= 8 && isExternal && gameState.scriptRun) {
+            btn.disabled = false;
+        } else {
+            btn.disabled = true;
+        }
+    }
+
+    // --- Bulk Actions ---
+
+    function toggleSelectAll() {
+        const master = document.getElementById('select-all');
+        const checks = document.querySelectorAll('.row-check');
+        checks.forEach(c => {
+            if(c.offsetParent !== null) c.checked = master.checked; // Only check visible
+        });
+    }
+
+    function bulkDismiss() {
+        const checks = document.querySelectorAll('.row-check:checked');
+        let count = 0;
+        checks.forEach(c => {
+            const row = document.getElementById(`evt-${c.value}`);
+            const evt = gameState.logs.find(e => e.id == c.value);
+            if(evt && row) {
+                row.style.display = 'none';
+                evt.status = 'closed';
+                count++;
+            }
+        });
+        if(count > 0) {
+            showToast(`Dismissed ${count} events`, 'success');
+            checkBacklog();
+        }
+    }
+
+    // --- Action Outcomes ---
+
+    function escalateCase() {
+        stopMTTR();
+        updateScore(5); // Good analyst
+        showToast("Case Escalated to Tier 2", "success");
+        closeCurrentRow();
+    }
+
+    function blockIP() {
+        stopMTTR();
+        updateScore(10); // Great analyst
+        showToast(`Firewall Updated: Blocked ${gameState.currentEvent.ip}`, "warning");
+        closeCurrentRow();
+    }
+
+    function closeEvent() {
+        if(gameState.currentEvent.isThreat) {
+            updateScore(-20); // BAD ANALYST
+            showToast("ERROR: Closed a Real Threat!", "warning");
+        } else {
+            updateScore(2); // Good job cleaning noise
+            showToast("Closed as False Positive", "success");
+        }
+        closeCurrentRow();
+    }
+
+    function closeCurrentRow() {
+        if(!gameState.currentEvent) return;
+        gameState.currentEvent.status = 'closed';
+        const row = document.getElementById(`evt-${gameState.currentEvent.id}`);
+        if(row) row.style.display = 'none';
+        
+        checkBacklog();
+        document.getElementById('investigation-view').style.display = 'none';
+        document.getElementById('empty-state').style.display = 'flex';
+        gameState.currentEvent = null;
+    }
+
+    // --- Filtering (Kept from prev version) ---
+    function applyFilters() {
+        const kql = document.getElementById('kql-filter').value.toLowerCase();
+        const floor = parseInt(document.getElementById('noise-slider').value);
+        document.getElementById('noise-val').innerText = `Level ${floor}+`;
+
+        const rows = document.querySelectorAll('.log-row');
+        rows.forEach(row => {
+            const id = row.id.replace('evt-', '');
+            const evt = gameState.logs.find(e => e.id == id);
+            if(!evt) return;
+
+            let visible = true;
+            if(evt.level < floor) visible = false;
+            if(kql) {
+                const match = evt.msg.toLowerCase().includes(kql) || evt.ip.includes(kql) || evt.rule.includes(kql) || evt.asset.toLowerCase().includes(kql);
+                if(!match) visible = false;
+            }
+            row.style.display = visible ? 'grid' : 'none';
+        });
+    }
+
+    function showToast(msg, type) {
+        const c = document.getElementById('toast-container');
+        const t = document.createElement('div');
+        t.className = 'toast';
+        t.style.borderLeftColor = type === 'warning' ? 'var(--accent-orange)' : 'var(--accent-green)';
+        t.innerText = msg;
+        c.appendChild(t);
+        setTimeout(() => t.remove(), 3000);
+    }
+
+    // Init
+    init();
+</script>
+</body>
+</html>
